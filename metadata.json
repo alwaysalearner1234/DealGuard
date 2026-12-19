@@ -1,0 +1,6 @@
+{
+  "name": "Reply in 5 — Brand Deal Triage Agent",
+  "description": "Two-layer creator brand deal qualification and reply drafting workbench built for OVO Hack 48 Track 1, separating deterministic guardrails from AI reasoning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

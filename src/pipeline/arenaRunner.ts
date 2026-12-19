@@ -1,0 +1,154 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  ArenaAnswersFile,
+  ArenaStatusPayload,
+  SyntheticEmail,
+  TriageResult,
+} from '../shared/types.ts';
+import { STARTER_KIT_EMAILS } from '../shared/starterKit.ts';
+import { runIngestAndPreCheck } from './ingestAndPrecheck.ts';
+import {
+  TRIAGE_MODEL,
+  runAIClassificationAndExtraction,
+  runAIReplyDrafting,
+} from './aiReasoning.ts';
+import { runGuardrailEngine } from './guardrailEngine.ts';
+import {
+  buildArenaAnswersFile,
+  evaluateAgainstGroundTruth,
+  validateArenaAnswersPayload,
+} from './schemasAndValidation.ts';
+
+const ARENA_DIR = path.resolve(process.cwd(), 'arena');
+const ARENA_ANSWERS_PATH = path.resolve(ARENA_DIR, 'answers.json');
+const ARENA_TRACE_PATH = path.resolve(ARENA_DIR, 'traces.json');
+
+function assertInsideArenaDir(targetPath: string): void {
+  const resolved = path.resolve(targetPath);
+  if (!resolved.startsWith(ARENA_DIR + path.sep)) {
+    throw new Error('Invalid arena output path.');
+  }
+}
+
+export async function runSingleEmailPipeline(
+  email: SyntheticEmail
+): Promise<TriageResult> {
+  const totalStart = performance.now();
+
+  // Stage 1: Deterministic ingest & security hygiene
+  const stage1PreCheck = runIngestAndPreCheck(email);
+
+  // Stages 2 & 3: AI classification & structured extraction
+  const stage2And3AI = await runAIClassificationAndExtraction(stage1PreCheck);
+
+  // Stage 4: Deterministic commercial, usage-rights & safety guardrails ("Alex's 3 Questions")
+  const stage4Guardrail = runGuardrailEngine(stage1PreCheck, stage2And3AI);
+
+  // Stage 5: AI reply drafting (skipped if Stage 4 safety gate blocks Spam/Scam)
+  const stage5Reply = await runAIReplyDrafting(
+    stage1PreCheck,
+    stage2And3AI,
+    stage4Guardrail
+  );
+
+  return {
+    emailId: email.id,
+    processedAt: new Date().toISOString(),
+    modelUsed: TRIAGE_MODEL,
+    totalDurationMs: Math.round(performance.now() - totalStart),
+    stage1PreCheck,
+    stage2And3AI,
+    stage4Guardrail,
+    stage5Reply,
+  };
+}
+
+/**
+ * Runs the pipeline across a batch of emails with bounded concurrency
+ * and writes validated arena/answers.json + arena/traces.json to disk.
+ */
+export async function runBatchEvaluation(
+  emails: SyntheticEmail[] = STARTER_KIT_EMAILS,
+  concurrency = 3
+): Promise<ArenaStatusPayload> {
+  const results: TriageResult[] = new Array(emails.length);
+  let cursor = 0;
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, emails.length) },
+    async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= emails.length) break;
+        results[index] = await runSingleEmailPipeline(emails[index]);
+      }
+    }
+  );
+
+  await Promise.all(workers);
+
+  const file = buildArenaAnswersFile(results, TRIAGE_MODEL);
+  const validation = validateArenaAnswersPayload(file);
+  const metrics = evaluateAgainstGroundTruth(results, emails);
+
+  await fs.mkdir(ARENA_DIR, { recursive: true });
+  assertInsideArenaDir(ARENA_ANSWERS_PATH);
+  assertInsideArenaDir(ARENA_TRACE_PATH);
+
+  await fs.writeFile(ARENA_ANSWERS_PATH, JSON.stringify(file, null, 2) + '\n', 'utf8');
+  await fs.writeFile(ARENA_TRACE_PATH, JSON.stringify(results, null, 2) + '\n', 'utf8');
+
+  return {
+    exists: true,
+    file,
+    validation,
+    metrics,
+    results,
+  };
+}
+
+export async function loadArenaStatus(): Promise<ArenaStatusPayload> {
+  try {
+    assertInsideArenaDir(ARENA_ANSWERS_PATH);
+    assertInsideArenaDir(ARENA_TRACE_PATH);
+
+    const rawAnswers = await fs.readFile(ARENA_ANSWERS_PATH, 'utf8');
+    const file = JSON.parse(rawAnswers) as ArenaAnswersFile;
+    const validation = validateArenaAnswersPayload(file);
+
+    let results: TriageResult[] = [];
+    try {
+      const rawTraces = await fs.readFile(ARENA_TRACE_PATH, 'utf8');
+      results = JSON.parse(rawTraces) as TriageResult[];
+    } catch {
+      results = [];
+    }
+
+    const metrics =
+      results.length > 0
+        ? evaluateAgainstGroundTruth(results, STARTER_KIT_EMAILS)
+        : null;
+
+    return {
+      exists: true,
+      file,
+      validation,
+      metrics,
+      results,
+    };
+  } catch {
+    return {
+      exists: false,
+      file: null,
+      validation: null,
+      metrics: null,
+      results: [],
+    };
+  }
+}
+
+export function getArenaAnswersFilePath(): string {
+  assertInsideArenaDir(ARENA_ANSWERS_PATH);
+  return ARENA_ANSWERS_PATH;
+}
