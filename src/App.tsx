@@ -20,7 +20,6 @@ import { Header, WorkspaceView } from './components/Header';
 import { InboxTriageView } from './components/InboxTriageView';
 import { NewPitchView } from './components/NewPitchView';
 import { ArenaEvalView } from './components/ArenaEvalView';
-import { ArchitectureView } from './components/ArchitectureView';
 
 const DRAFTS_STORAGE_KEY = 'reply_in_5_edited_drafts_v1';
 const BATCH_CONCURRENCY = 3;
@@ -261,7 +260,7 @@ export default function App() {
           />
         ) : activeView === 'new_pitch' ? (
           <NewPitchView onEmailTriaged={handleCustomEmailTriaged} />
-        ) : activeView === 'arena' ? (
+        ) : (
           <ArenaEvalView
             arenaStatus={arenaStatus}
             isBatchRunning={isBatchRunning}
@@ -269,8 +268,6 @@ export default function App() {
             onRunBatch={handleRunBatch}
             errorMessage={errorMessage}
           />
-        ) : (
-          <ArchitectureView />
         )}
       </main>
     </div>

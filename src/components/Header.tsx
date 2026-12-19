@@ -1,6 +1,6 @@
 import { Loader2, Play } from 'lucide-react';
 
-export type WorkspaceView = 'inbox' | 'new_pitch' | 'arena' | 'architecture';
+export type WorkspaceView = 'inbox' | 'new_pitch' | 'arena';
 
 interface HeaderProps {
   activeView: WorkspaceView;
@@ -14,7 +14,6 @@ const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'inbox', label: 'Inbox Triage' },
   { id: 'new_pitch', label: 'New Pitch' },
   { id: 'arena', label: 'Arena Eval' },
-  { id: 'architecture', label: 'Architecture' },
 ];
 
 export function Header({
