@@ -106,3 +106,14 @@ export async function validateArenaJsonText(
   });
   return readJsonResponse<ArenaValidationReport>(res, 'Validation request failed');
 }
+
+export async function saveArenaResults(
+  results: TriageResult[]
+): Promise<ArenaStatusPayload> {
+  const res = await fetch('/api/arena/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ results }),
+  });
+  return readJsonResponse<ArenaStatusPayload>(res, 'Failed to save evaluation results');
+}

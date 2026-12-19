@@ -256,7 +256,7 @@ export async function runAIClassificationAndExtraction(
       model: TRIAGE_MODEL,
       input: userPrompt,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -413,7 +413,7 @@ export async function runAIReplyDrafting(
       model: TRIAGE_MODEL,
       input: userPrompt,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       response_format: {
         type: 'text',
         mime_type: 'application/json',

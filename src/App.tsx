@@ -7,8 +7,13 @@ import {
 } from './shared/types';
 import { STARTER_KIT_EMAILS } from './shared/starterKit';
 import {
+  buildArenaAnswersFile,
+  evaluateAgainstGroundTruth,
+  validateArenaAnswersPayload,
+} from './pipeline/schemasAndValidation';
+import {
   fetchEmailsBootstrap,
-  runBatchTriage,
+  saveArenaResults,
   triageSingleEmailById,
 } from './lib/api';
 import { Header, WorkspaceView } from './components/Header';
@@ -18,6 +23,7 @@ import { ArenaEvalView } from './components/ArenaEvalView';
 import { ArchitectureView } from './components/ArchitectureView';
 
 const DRAFTS_STORAGE_KEY = 'reply_in_5_edited_drafts_v1';
+const BATCH_CONCURRENCY = 3;
 
 const EMPTY_ARENA: ArenaStatusPayload = {
   exists: false,
@@ -38,6 +44,10 @@ export default function App() {
   const [loadingInitial, setLoadingInitial] = useState(false);
   const [runningEmailId, setRunningEmailId] = useState<string | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [editedDrafts, setEditedDrafts] = useState<Record<string, string>>(() => {
     try {
@@ -123,21 +133,86 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * Executes batch evaluation progressively across individual /api/triage/single
+   * requests (bounded concurrency) so serverless hosts like Vercel never hit
+   * single-invocation HTTP 504 timeouts, and the UI updates live as each email finishes.
+   */
   const handleRunBatch = useCallback(async () => {
     setErrorMessage(null);
     setIsBatchRunning(true);
+
+    const starterEmails = STARTER_KIT_EMAILS;
+    const total = starterEmails.length;
+    setBatchProgress({ completed: 0, total });
+
+    const collected: TriageResult[] = [];
+    const failedIds: string[] = [];
+    let firstError: string | null = null;
+    let cursor = 0;
+    let completed = 0;
+
     try {
-      const status = await runBatchTriage();
-      setArenaStatus(status);
-      const map: Record<string, TriageResult> = {};
-      for (const r of status.results) {
-        map[r.emailId] = r;
+      const workers = Array.from(
+        { length: Math.min(BATCH_CONCURRENCY, total) },
+        async () => {
+          while (true) {
+            const idx = cursor++;
+            if (idx >= total) break;
+            const target = starterEmails[idx];
+            try {
+              const { result } = await triageSingleEmailById(target.id);
+              collected.push(result);
+              setResultsById((prev) => ({ ...prev, [target.id]: result }));
+            } catch (err) {
+              failedIds.push(target.id);
+              if (!firstError) {
+                firstError = err instanceof Error ? err.message : 'Triage request failed.';
+              }
+            } finally {
+              completed++;
+              setBatchProgress({ completed, total });
+            }
+          }
+        }
+      );
+
+      await Promise.all(workers);
+
+      if (collected.length > 0) {
+        // Keep starter-kit order for clean arena/answers.json output
+        const order = new Map(starterEmails.map((e, i) => [e.id, i]));
+        collected.sort((a, b) => (order.get(a.emailId) ?? 999) - (order.get(b.emailId) ?? 999));
+
+        const modelUsed = collected[0].modelUsed;
+        const file = buildArenaAnswersFile(collected, modelUsed);
+        const validation = validateArenaAnswersPayload(file);
+        const metrics = evaluateAgainstGroundTruth(collected, starterEmails);
+
+        setArenaStatus({
+          exists: true,
+          file,
+          validation,
+          metrics,
+          results: collected,
+        });
+
+        // Best-effort save to server disk (local Express writes arena/answers.json)
+        saveArenaResults(collected).catch(() => {
+          // Non-fatal on ephemeral serverless hosts; client keeps full validated JSON
+        });
       }
-      setResultsById((prev) => ({ ...prev, ...map }));
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Batch evaluation failed.');
+
+      if (failedIds.length > 0) {
+        setErrorMessage(
+          `${failedIds.length} of ${total} email(s) failed (${failedIds.join(', ')}): ${
+            firstError ?? 'Please retry failed items individually.'
+          }`
+        );
+      }
     } finally {
       setIsBatchRunning(false);
+      setBatchProgress(null);
     }
   }, []);
 
@@ -159,6 +234,7 @@ export default function App() {
         onSelectView={setActiveView}
         onRunBatch={handleRunBatch}
         isBatchRunning={isBatchRunning}
+        batchProgress={batchProgress}
       />
 
       <main className="flex-1">
@@ -189,6 +265,7 @@ export default function App() {
           <ArenaEvalView
             arenaStatus={arenaStatus}
             isBatchRunning={isBatchRunning}
+            batchProgress={batchProgress}
             onRunBatch={handleRunBatch}
             errorMessage={errorMessage}
           />

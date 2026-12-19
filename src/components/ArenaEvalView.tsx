@@ -15,6 +15,7 @@ import { formatLatency } from '../lib/displayHelpers';
 interface ArenaEvalViewProps {
   arenaStatus: ArenaStatusPayload;
   isBatchRunning: boolean;
+  batchProgress?: { completed: number; total: number } | null;
   onRunBatch: () => void;
   errorMessage: string | null;
 }
@@ -22,6 +23,7 @@ interface ArenaEvalViewProps {
 export function ArenaEvalView({
   arenaStatus,
   isBatchRunning,
+  batchProgress,
   onRunBatch,
   errorMessage,
 }: ArenaEvalViewProps) {
@@ -121,7 +123,11 @@ export function ArenaEvalView({
             {isBatchRunning ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Evaluating batch</span>
+                <span className="tabular-nums">
+                  {batchProgress
+                    ? `Evaluating ${batchProgress.completed}/${batchProgress.total}`
+                    : 'Evaluating batch'}
+                </span>
               </>
             ) : (
               <>

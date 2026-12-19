@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import { STARTER_KIT_EMAILS } from '../shared/starterKit.ts';
-import { SyntheticEmail } from '../shared/types.ts';
+import { SyntheticEmail, TriageResult } from '../shared/types.ts';
 import {
   getArenaAnswersFilePath,
   loadArenaStatus,
+  persistArenaResults,
   runBatchEvaluation,
   runSingleEmailPipeline,
 } from '../pipeline/arenaRunner.ts';
@@ -122,10 +123,27 @@ export async function handleTriageBatch(
   res: HttpLikeResponse
 ): Promise<void> {
   try {
-    const status = await runBatchEvaluation(STARTER_KIT_EMAILS, 3);
+    const status = await runBatchEvaluation(STARTER_KIT_EMAILS, 5);
     res.status(200).json(status);
   } catch (err) {
     res.status(502).json({ error: formatFriendlyGeminiError(err) });
+  }
+}
+
+export async function handleArenaSave(
+  req: HttpLikeRequest,
+  res: HttpLikeResponse
+): Promise<void> {
+  try {
+    const body = parseJsonBody(req.body) as { results?: unknown };
+    if (!Array.isArray(body.results) || body.results.length === 0) {
+      res.status(400).json({ error: 'Provide a non-empty results array to save.' });
+      return;
+    }
+    const status = await persistArenaResults(body.results as TriageResult[], STARTER_KIT_EMAILS);
+    res.status(200).json(status);
+  } catch (err) {
+    res.status(500).json({ error: formatFriendlyGeminiError(err) });
   }
 }
 

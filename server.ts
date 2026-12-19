@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
   handleArenaDownload,
+  handleArenaSave,
   handleArenaStatus,
   handleArenaValidate,
   handleGetEmails,
@@ -15,11 +16,12 @@ const PORT = 3000;
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/emails', (req: Request, res: Response) => handleGetEmails(req, res));
   app.post('/api/triage/single', (req: Request, res: Response) => handleTriageSingle(req, res));
   app.post('/api/triage/batch', (req: Request, res: Response) => handleTriageBatch(req, res));
+  app.post('/api/arena/save', (req: Request, res: Response) => handleArenaSave(req, res));
   app.get('/api/arena/status', (req: Request, res: Response) => handleArenaStatus(req, res));
   app.get('/api/arena/download', (req: Request, res: Response) => handleArenaDownload(req, res));
   app.post('/api/arena/validate', (req: Request, res: Response) => handleArenaValidate(req, res));

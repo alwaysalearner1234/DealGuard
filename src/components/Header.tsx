@@ -7,6 +7,7 @@ interface HeaderProps {
   onSelectView: (view: WorkspaceView) => void;
   onRunBatch: () => void;
   isBatchRunning: boolean;
+  batchProgress?: { completed: number; total: number } | null;
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceView; label: string }> = [
@@ -21,6 +22,7 @@ export function Header({
   onSelectView,
   onRunBatch,
   isBatchRunning,
+  batchProgress,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-[#E5E7EB]">
@@ -95,7 +97,11 @@ export function Header({
             {isBatchRunning ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Running</span>
+                <span className="tabular-nums">
+                  {batchProgress
+                    ? `Running ${batchProgress.completed}/${batchProgress.total}`
+                    : 'Running'}
+                </span>
               </>
             ) : (
               <>

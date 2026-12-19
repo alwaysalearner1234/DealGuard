@@ -73,6 +73,36 @@ export async function runSingleEmailPipeline(
   };
 }
 
+export async function persistArenaResults(
+  results: TriageResult[],
+  emails: SyntheticEmail[] = STARTER_KIT_EMAILS
+): Promise<ArenaStatusPayload> {
+  const file = buildArenaAnswersFile(results, TRIAGE_MODEL);
+  const validation = validateArenaAnswersPayload(file);
+  const metrics = evaluateAgainstGroundTruth(results, emails);
+
+  try {
+    await fs.mkdir(ARENA_DIR, { recursive: true });
+    assertInsideArenaDir(ARENA_ANSWERS_PATH);
+    assertInsideArenaDir(ARENA_TRACE_PATH);
+
+    await fs.writeFile(ARENA_ANSWERS_PATH, JSON.stringify(file, null, 2) + '\n', 'utf8');
+    await fs.writeFile(ARENA_TRACE_PATH, JSON.stringify(results, null, 2) + '\n', 'utf8');
+  } catch (err) {
+    // Do not fail on ephemeral/read-only serverless disks;
+    // the full validated file is returned directly in the API response.
+    console.warn('Unable to persist arena output to disk:', err instanceof Error ? err.message : err);
+  }
+
+  return {
+    exists: true,
+    file,
+    validation,
+    metrics,
+    results,
+  };
+}
+
 /**
  * Runs the pipeline across a batch of emails with bounded concurrency
  * and writes validated arena/answers.json + arena/traces.json to disk.
@@ -80,7 +110,7 @@ export async function runSingleEmailPipeline(
  */
 export async function runBatchEvaluation(
   emails: SyntheticEmail[] = STARTER_KIT_EMAILS,
-  concurrency = 3
+  concurrency = 5
 ): Promise<ArenaStatusPayload> {
   const results: TriageResult[] = new Array(emails.length);
   let cursor = 0;
@@ -98,30 +128,7 @@ export async function runBatchEvaluation(
 
   await Promise.all(workers);
 
-  const file = buildArenaAnswersFile(results, TRIAGE_MODEL);
-  const validation = validateArenaAnswersPayload(file);
-  const metrics = evaluateAgainstGroundTruth(results, emails);
-
-  try {
-    await fs.mkdir(ARENA_DIR, { recursive: true });
-    assertInsideArenaDir(ARENA_ANSWERS_PATH);
-    assertInsideArenaDir(ARENA_TRACE_PATH);
-
-    await fs.writeFile(ARENA_ANSWERS_PATH, JSON.stringify(file, null, 2) + '\n', 'utf8');
-    await fs.writeFile(ARENA_TRACE_PATH, JSON.stringify(results, null, 2) + '\n', 'utf8');
-  } catch (err) {
-    // Do not fail batch evaluation on ephemeral/read-only serverless disks;
-    // the full validated file is returned directly in the API response.
-    console.warn('Unable to persist arena output to disk:', err instanceof Error ? err.message : err);
-  }
-
-  return {
-    exists: true,
-    file,
-    validation,
-    metrics,
-    results,
-  };
+  return persistArenaResults(results, emails);
 }
 
 export async function loadArenaStatus(): Promise<ArenaStatusPayload> {
