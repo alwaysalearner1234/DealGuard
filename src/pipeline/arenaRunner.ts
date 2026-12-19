@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   ArenaAnswersFile,
@@ -20,7 +21,15 @@ import {
   validateArenaAnswersPayload,
 } from './schemasAndValidation.ts';
 
-const ARENA_DIR = path.resolve(process.cwd(), 'arena');
+function resolveArenaDir(): string {
+  // Serverless environments (e.g. Vercel) mount the project root read-only.
+  if (process.env.VERCEL === '1') {
+    return path.resolve(os.tmpdir(), 'dealguard-arena');
+  }
+  return path.resolve(process.cwd(), 'arena');
+}
+
+const ARENA_DIR = resolveArenaDir();
 const ARENA_ANSWERS_PATH = path.resolve(ARENA_DIR, 'answers.json');
 const ARENA_TRACE_PATH = path.resolve(ARENA_DIR, 'traces.json');
 
@@ -67,6 +76,7 @@ export async function runSingleEmailPipeline(
 /**
  * Runs the pipeline across a batch of emails with bounded concurrency
  * and writes validated arena/answers.json + arena/traces.json to disk.
+ * Falls back gracefully if the runtime filesystem is read-only.
  */
 export async function runBatchEvaluation(
   emails: SyntheticEmail[] = STARTER_KIT_EMAILS,
@@ -92,12 +102,18 @@ export async function runBatchEvaluation(
   const validation = validateArenaAnswersPayload(file);
   const metrics = evaluateAgainstGroundTruth(results, emails);
 
-  await fs.mkdir(ARENA_DIR, { recursive: true });
-  assertInsideArenaDir(ARENA_ANSWERS_PATH);
-  assertInsideArenaDir(ARENA_TRACE_PATH);
+  try {
+    await fs.mkdir(ARENA_DIR, { recursive: true });
+    assertInsideArenaDir(ARENA_ANSWERS_PATH);
+    assertInsideArenaDir(ARENA_TRACE_PATH);
 
-  await fs.writeFile(ARENA_ANSWERS_PATH, JSON.stringify(file, null, 2) + '\n', 'utf8');
-  await fs.writeFile(ARENA_TRACE_PATH, JSON.stringify(results, null, 2) + '\n', 'utf8');
+    await fs.writeFile(ARENA_ANSWERS_PATH, JSON.stringify(file, null, 2) + '\n', 'utf8');
+    await fs.writeFile(ARENA_TRACE_PATH, JSON.stringify(results, null, 2) + '\n', 'utf8');
+  } catch (err) {
+    // Do not fail batch evaluation on ephemeral/read-only serverless disks;
+    // the full validated file is returned directly in the API response.
+    console.warn('Unable to persist arena output to disk:', err instanceof Error ? err.message : err);
+  }
 
   return {
     exists: true,

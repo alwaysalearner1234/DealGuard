@@ -1,0 +1,16 @@
+{
+  "functions": {
+    "api/triage/batch.ts": {
+      "maxDuration": 60
+    },
+    "api/triage/single.ts": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

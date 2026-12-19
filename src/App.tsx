@@ -5,6 +5,7 @@ import {
   SyntheticEmail,
   TriageResult,
 } from './shared/types';
+import { STARTER_KIT_EMAILS } from './shared/starterKit';
 import {
   fetchEmailsBootstrap,
   runBatchTriage,
@@ -28,11 +29,13 @@ const EMPTY_ARENA: ArenaStatusPayload = {
 
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('inbox');
-  const [emails, setEmails] = useState<SyntheticEmail[]>([]);
+  const [emails, setEmails] = useState<SyntheticEmail[]>(STARTER_KIT_EMAILS);
   const [resultsById, setResultsById] = useState<Record<string, TriageResult>>({});
   const [arenaStatus, setArenaStatus] = useState<ArenaStatusPayload>(EMPTY_ARENA);
-  const [selectedEmailId, setSelectedEmailId] = useState<string>('');
-  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [selectedEmailId, setSelectedEmailId] = useState<string>(
+    STARTER_KIT_EMAILS[0]?.id ?? ''
+  );
+  const [loadingInitial, setLoadingInitial] = useState(false);
   const [runningEmailId, setRunningEmailId] = useState<string | null>(null);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -50,7 +53,10 @@ export default function App() {
     fetchEmailsBootstrap()
       .then((data) => {
         if (!active) return;
-        setEmails(data.emails);
+        if (data.emails.length > 0) {
+          setEmails(data.emails);
+          setSelectedEmailId((prev) => prev || data.emails[0].id);
+        }
         setArenaStatus(data.arena);
         if (data.arena.results.length > 0) {
           const map: Record<string, TriageResult> = {};
@@ -59,14 +65,11 @@ export default function App() {
           }
           setResultsById(map);
         }
-        if (data.emails.length > 0) {
-          setSelectedEmailId(data.emails[0].id);
-        }
       })
       .catch((err) => {
         if (!active) return;
         setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to load starter-kit inbox.'
+          err instanceof Error ? err.message : 'Unable to sync saved triage results from server.'
         );
       })
       .finally(() => {

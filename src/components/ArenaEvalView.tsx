@@ -51,6 +51,29 @@ export function ArenaEvalView({
     }
   };
 
+  const handleDownloadAnswers = () => {
+    if (arenaStatus.file) {
+      const blob = new Blob([JSON.stringify(arenaStatus.file, null, 2) + '\n'], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'answers.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = '/api/arena/download';
+    link.download = 'answers.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const accuracyBars = metrics
     ? [
         { label: 'Class accuracy', value: metrics.classificationAccuracy },
@@ -80,13 +103,14 @@ export function ArenaEvalView({
 
         <div className="flex items-center gap-3 shrink-0">
           {arenaStatus.exists && (
-            <a
-              href="/api/arena/download"
+            <button
+              type="button"
+              onClick={handleDownloadAnswers}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#0B1120] bg-white border border-[#D1D5DB] rounded-lg hover:bg-[#F9FAFB] transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-4 h-4" />
               <span>Download answers.json</span>
-            </a>
+            </button>
           )}
           <button
             type="button"
