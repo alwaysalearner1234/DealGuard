@@ -123,7 +123,7 @@ export async function handleTriageBatch(
   res: HttpLikeResponse
 ): Promise<void> {
   try {
-    const status = await runBatchEvaluation(STARTER_KIT_EMAILS, 5);
+    const status = await runBatchEvaluation(STARTER_KIT_EMAILS, 3);
     res.status(200).json(status);
   } catch (err) {
     res.status(502).json({ error: formatFriendlyGeminiError(err) });
