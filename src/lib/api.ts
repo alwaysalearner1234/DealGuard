@@ -47,6 +47,27 @@ async function readJsonResponse<T>(res: Response, fallbackError: string): Promis
   return parsed as T;
 }
 
+/**
+ * POSTs JSON and retries once on gateway/host timeouts (502/503/504) or a
+ * dropped connection, which are usually transient on serverless hosts.
+ */
+async function postJsonWithRetry(url: string, payload: unknown): Promise<Response> {
+  const send = () =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  try {
+    const res = await send();
+    if (res.status !== 502 && res.status !== 503 && res.status !== 504) return res;
+  } catch {
+    // Network error: fall through to a single retry.
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  return send();
+}
+
 export async function fetchEmailsBootstrap(): Promise<EmailsBootstrapPayload> {
   const res = await fetch('/api/emails');
   return readJsonResponse<EmailsBootstrapPayload>(
@@ -58,11 +79,7 @@ export async function fetchEmailsBootstrap(): Promise<EmailsBootstrapPayload> {
 export async function triageSingleEmailById(
   emailId: string
 ): Promise<{ email: SyntheticEmail; result: TriageResult }> {
-  const res = await fetch('/api/triage/single', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ emailId }),
-  });
+  const res = await postJsonWithRetry('/api/triage/single', { emailId });
   return readJsonResponse<{ email: SyntheticEmail; result: TriageResult }>(
     res,
     'Failed to triage email'
@@ -78,11 +95,7 @@ export async function triageCustomEmail(payload: {
   subject: string;
   body: string;
 }): Promise<{ email: SyntheticEmail; result: TriageResult }> {
-  const res = await fetch('/api/triage/single', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customEmail: payload }),
-  });
+  const res = await postJsonWithRetry('/api/triage/single', { customEmail: payload });
   return readJsonResponse<{ email: SyntheticEmail; result: TriageResult }>(
     res,
     'Failed to triage custom pitch'

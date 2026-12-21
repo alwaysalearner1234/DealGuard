@@ -36,22 +36,61 @@ function getGeminiClient(): GoogleGenAI {
   return cachedClient;
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+/**
+ * Time budget for one email's whole pipeline (both Gemini calls + retries).
+ * Must stay below the serverless maxDuration in vercel.json (60s for
+ * /api/triage/single) so we always return a clean error instead of the host
+ * killing the function with FUNCTION_INVOCATION_TIMEOUT (HTTP 504).
+ */
+export const PIPELINE_BUDGET_MS = 50_000;
+/** Max wall-clock time for a single Gemini attempt. */
+const PER_ATTEMPT_TIMEOUT_MS = 20_000;
+/** Don't start a new attempt with less than this left in the budget. */
+const MIN_ATTEMPT_MS = 4_000;
+const MAX_ATTEMPTS = 2;
+
+export function createDeadline(budgetMs = PIPELINE_BUDGET_MS): number {
+  return Date.now() + budgetMs;
+}
+
+class GeminiTimeoutError extends Error {
+  constructor(message = 'Gemini did not respond within the time budget.') {
+    super(message);
+    this.name = 'GeminiTimeoutError';
+  }
+}
+
+/**
+ * Runs a Gemini call with a per-attempt timeout and bounded retries, never
+ * exceeding the shared deadline. `fn` receives the timeout (ms) to pass to the SDK.
+ */
+async function withRetry<T>(
+  fn: (timeoutMs: number) => Promise<T>,
+  deadlineAt: number
+): Promise<T> {
   let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const remaining = deadlineAt - Date.now();
+    if (remaining < MIN_ATTEMPT_MS) {
+      throw lastError ?? new GeminiTimeoutError();
+    }
     try {
-      return await fn();
+      return await fn(Math.min(PER_ATTEMPT_TIMEOUT_MS, remaining));
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
       // Do not retry auth/invalid-key/not-found errors
       if (
         /API_KEY_INVALID|PERMISSION_DENIED|NOT_FOUND|401|403|404/i.test(msg) ||
-        attempt === maxAttempts
+        attempt === MAX_ATTEMPTS
       ) {
         throw err;
       }
-      const backoffMs = 400 * Math.pow(2, attempt - 1);
+      // Back off longer on rate limits, but never past the deadline.
+      const backoffMs = /RESOURCE_EXHAUSTED|429/i.test(msg) ? 1500 : 400;
+      if (deadlineAt - Date.now() - backoffMs < MIN_ATTEMPT_MS) {
+        throw err;
+      }
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }
@@ -68,6 +107,12 @@ export function formatFriendlyGeminiError(err: unknown): string {
   }
   if (/GEMINI_API_KEY is not configured/i.test(raw)) {
     return raw;
+  }
+  if (
+    (err instanceof Error && /Timeout/i.test(err.name)) ||
+    /timed out|time budget|ETIMEDOUT|DEADLINE_EXCEEDED|504/i.test(raw)
+  ) {
+    return 'Gemini took too long to respond. Please retry this email in a moment.';
   }
   return raw || 'Upstream AI service error. Please retry.';
 }
@@ -200,7 +245,8 @@ const CLASSIFICATION_EXTRACTION_SCHEMA = {
  * strictly delimited as data to neutralize prompt injection inside email bodies.
  */
 export async function runAIClassificationAndExtraction(
-  preCheck: PreCheckResult
+  preCheck: PreCheckResult,
+  deadlineAt: number = createDeadline()
 ): Promise<AIClassificationAndExtraction> {
   const startedAt = performance.now();
   const ai = getGeminiClient();
@@ -251,7 +297,7 @@ export async function runAIClassificationAndExtraction(
     .filter(Boolean)
     .join('\n');
 
-  const interaction = await withRetry(() =>
+  const interaction = await withRetry((timeoutMs) =>
     ai.interactions.create({
       model: TRIAGE_MODEL,
       input: userPrompt,
@@ -263,7 +309,12 @@ export async function runAIClassificationAndExtraction(
         schema: CLASSIFICATION_EXTRACTION_SCHEMA,
       },
       store: false,
-    })
+    }, {
+      timeout_ms: timeoutMs,
+      // withRetry owns retries so they stay inside the deadline.
+      retries: { strategy: 'none' },
+    }),
+    deadlineAt
   );
 
   const rawJson = interaction.output_text?.trim();
@@ -356,7 +407,8 @@ const REPLY_DRAFT_SCHEMA = {
 export async function runAIReplyDrafting(
   preCheck: PreCheckResult,
   aiStage: AIClassificationAndExtraction,
-  guardrail: GuardrailResult
+  guardrail: GuardrailResult,
+  deadlineAt: number = createDeadline()
 ): Promise<ReplyDraftResult> {
   const startedAt = performance.now();
 
@@ -408,7 +460,7 @@ export async function runAIReplyDrafting(
     .filter(Boolean)
     .join('\n');
 
-  const interaction = await withRetry(() =>
+  const interaction = await withRetry((timeoutMs) =>
     ai.interactions.create({
       model: TRIAGE_MODEL,
       input: userPrompt,
@@ -420,7 +472,12 @@ export async function runAIReplyDrafting(
         schema: REPLY_DRAFT_SCHEMA,
       },
       store: false,
-    })
+    }, {
+      timeout_ms: timeoutMs,
+      // withRetry owns retries so they stay inside the deadline.
+      retries: { strategy: 'none' },
+    }),
+    deadlineAt
   );
 
   const rawJson = interaction.output_text?.trim();

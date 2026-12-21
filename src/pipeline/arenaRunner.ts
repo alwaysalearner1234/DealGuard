@@ -11,6 +11,7 @@ import { STARTER_KIT_EMAILS } from '../shared/starterKit.ts';
 import { runIngestAndPreCheck } from './ingestAndPrecheck.ts';
 import {
   TRIAGE_MODEL,
+  createDeadline,
   runAIClassificationAndExtraction,
   runAIReplyDrafting,
 } from './aiReasoning.ts';
@@ -44,12 +45,14 @@ export async function runSingleEmailPipeline(
   email: SyntheticEmail
 ): Promise<TriageResult> {
   const totalStart = performance.now();
+  // One shared time budget for both AI calls, kept under the serverless limit.
+  const deadlineAt = createDeadline();
 
   // Stage 1: Deterministic ingest & security hygiene
   const stage1PreCheck = runIngestAndPreCheck(email);
 
   // Stages 2 & 3: AI classification & structured extraction
-  const stage2And3AI = await runAIClassificationAndExtraction(stage1PreCheck);
+  const stage2And3AI = await runAIClassificationAndExtraction(stage1PreCheck, deadlineAt);
 
   // Stage 4: Deterministic commercial, usage-rights & safety guardrails ("Alex's 3 Questions")
   const stage4Guardrail = runGuardrailEngine(stage1PreCheck, stage2And3AI);
@@ -58,7 +61,8 @@ export async function runSingleEmailPipeline(
   const stage5Reply = await runAIReplyDrafting(
     stage1PreCheck,
     stage2And3AI,
-    stage4Guardrail
+    stage4Guardrail,
+    deadlineAt
   );
 
   return {
@@ -110,7 +114,7 @@ export async function persistArenaResults(
  */
 export async function runBatchEvaluation(
   emails: SyntheticEmail[] = STARTER_KIT_EMAILS,
-  concurrency = 5
+  concurrency = 3
 ): Promise<ArenaStatusPayload> {
   const results: TriageResult[] = new Array(emails.length);
   let cursor = 0;
